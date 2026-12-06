@@ -105,7 +105,7 @@ AAISP retries webhook delivery on a fixed schedule (~30s, 30s, then longer). The
    mkdir -p data
    ```
 
-   On normal Apache startup, the container assigns the data directory and its contents to `www-data` and ensures the owner can write, the group can read, and other users have no access. This also changes permissions on the host directory mounted at `/var/www/data`. Application code mounted at `/var/www/html` keeps its existing ownership and must be readable by Apache. If you override the container to run as a non-root user, prepare the data directory permissions yourself.
+   On normal Apache startup, the container prepares `/var/www/data` for `www-data`. This changes ownership and permissions of the mounted data directory, but does not change application-code ownership. Deployments that override the container user must prepare writable data permissions themselves.
 
 3. Build and start:
    ```bash
@@ -118,18 +118,21 @@ AAISP retries webhook delivery on a fixed schedule (~30s, 30s, then longer). The
 
 > The container has `restart: unless-stopped` so it will recover automatically from crashes and host reboots. The SQLite tables are created automatically on first use. Push tokens are re-registered by Groundwire the next time the app is opened.
 
-### Updating a deployment using the published image
+### Updating the application
 
-For a Compose deployment using `image: ghcr.io/djrarky/aaisp-sms-proxy`, update the host copies of `config/` and `apache.conf` as well as pulling the image: these files are bind-mounted, so pulling an image alone does not update them. After the new image has been published and the mounted files updated, run from your Compose project directory:
+The image includes the PHP application, Apache log configuration and an HTTP health check. Only `/var/www/data` needs a persistent mount. After updating the checkout, rebuild and recreate the service:
 
 ```bash
-docker compose pull
-docker compose up -d --force-recreate
+docker compose up -d --build
 ```
 
-The logging fix requires the rebuilt image because it changes Apache's default virtual host. The image also includes the log-format configuration as a default for deployments without an `apache.conf` mount.
+For the published image, replace `build: .` with `image: ghcr.io/djrarky/aaisp-sms-proxy:latest`, then use `docker compose pull` followed by `docker compose up -d`. Keep the existing `.env`, data mount and reverse-proxy network configuration.
 
-An existing external network such as `user-bridge`, with `expose: [80]` and a reverse proxy attached to the same network, needs no networking changes. No host port needs to be published. Keep any existing `:Z` SELinux mount labels; the startup permission setup does not replace them.
+Older Compose files mount `./config` over `/var/www/html` and `./apache.conf` over the image configuration. Those mounts hide the files supplied by a new image. Review any local changes, move intended application changes into the source used to build your image, then remove those two mounts to use the packaged files. Keep the `/var/www/data` mount, including any SELinux labels. Development deployments can retain a code mount deliberately.
+
+The image health check tests Apache and SQLite through `health.php`; it does not send SMS or restart the container automatically.
+
+When building directly with Podman, use `podman build --format docker` to retain the image health check.
 
 ---
 
@@ -165,19 +168,6 @@ https://your-domain.example.com/health.php
 ```
 
 Returns `{"status":"ok"}` (HTTP 200) when healthy, or `{"status":"error"}` (HTTP 500) if the database is unreachable. Suitable for use with uptime monitors.
-
-Optionally add this under the `aaisp-sms-proxy` service in your Compose file to show Docker health status:
-
-```yaml
-healthcheck:
-  test: ["CMD", "curl", "--fail", "--silent", "--show-error", "http://127.0.0.1/health.php"]
-  interval: 30s
-  timeout: 5s
-  retries: 3
-  start_period: 15s
-```
-
-This checks Apache and SQLite through the existing endpoint, using Apache's database permissions. It does not send an SMS or automatically restart an unhealthy container.
 
 ### Checking pending messages
 
@@ -221,7 +211,7 @@ The target account is auto-detected from the first `AAISP_*_USERNAME` in the env
 
 ### Apache log sanitisation
 
-The image configures Apache's default virtual host to use a custom log format that strips query strings from request URLs in access logs. Defining the format alone is insufficient because the virtual host has its own logging directive. The format logs the request path (`%U`) without the query string, keeping everything else (IP, method, status, etc.) intact. Reverse-proxy logs are configured separately.
+The container mounts a custom Apache log format that strips query strings from access logs. This prevents tokens from appearing in log output. The format logs the request path (`%U`) without the query string, keeping everything else (IP, method, status, etc.) intact.
 
 ---
 
@@ -242,7 +232,6 @@ Inbound messages are stored in SQLite only until Groundwire fetches them. Once d
 ```
 /
 ├── Dockerfile
-├── docker-entrypoint.sh    prepares data ownership and permissions before Apache starts
 ├── docker-compose.yml
 ├── apache.conf             custom log format (strips query strings from access logs)
 ├── php.ini                 disables display_errors, enables error logging
