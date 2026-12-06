@@ -130,7 +130,7 @@ For the published image, replace `build: .` with `image: ghcr.io/djrarky/aaisp-s
 
 Older Compose files mount `./config` over `/var/www/html` and `./apache.conf` over the image configuration. Those mounts hide the files supplied by a new image. Review any local changes, move intended application changes into the source used to build your image, then remove those two mounts to use the packaged files. Keep the `/var/www/data` mount, including any SELinux labels. Development deployments can retain a code mount deliberately.
 
-The image health check tests Apache and SQLite through `health.php`; it does not send SMS or restart the container automatically.
+The health check tests Apache and SQLite through `health.php`; it does not send SMS or restart the container automatically. Compose also declares the check because OCI publication can omit Docker-specific image metadata. This preserves health monitoring without disabling build provenance attestations.
 
 When building directly with Podman, use `podman build --format docker` to retain the image health check.
 
